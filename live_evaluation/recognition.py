@@ -18,6 +18,8 @@ from PIL import Image
 from .contracts import BOARD_CONFIDENCE_THRESHOLD
 from .geometry import BoardGeometry
 from .local_http import encode_image, local_url, request_json
+from .manual_override import (apply_manual_square_to_observation, index_square, manual_square_evidence,
+                              square_index, validate_manual_label)
 from .vision import BoardOrientationDetector, BoardOrientationDetection, ViewerDetector, ReadyDetector, LABELS
 
 
@@ -288,6 +290,7 @@ class LocalRecognizer:
         self.timeout=min(10,max(1,float(config.get('timeout_s',10))))
         self.locator=GridLocator();self.orientation=BoardOrientationDetector();self.viewer=ViewerDetector()
         self.ready=ReadyDetector();self._glyph_cache={};self._vlm_cache={}
+        self._manual_square_cache: dict[str, str] = {}
 
     @classmethod
     def from_file(cls,path):
@@ -296,6 +299,7 @@ class LocalRecognizer:
 
     def reset_cache(self):
         self._glyph_cache.clear();self._vlm_cache.clear()
+        self._manual_square_cache.clear()
 
     def fork(self):
         """A visual worker owns its caches; only checked results cross threads."""
@@ -308,6 +312,22 @@ class LocalRecognizer:
         radius=min(g.file_spacing,g.rank_spacing)*.48
         crop=image.crop((round(x-radius),round(y-radius),round(x+radius),round(y+radius))).convert('RGB')
         return hashlib.sha256(str(crop.size).encode()+crop.tobytes()).hexdigest()
+
+    def register_manual_square(self, image, observation: ScreenObservation, square: str,
+                               label: str) -> tuple[ScreenObservation, str | None]:
+        index = square_index(square)
+        validate_manual_label(label)
+        if observation is None or observation.scene != 'board' or observation.geometry is None:
+            raise ValueError('Manual selection requires a board with geometry')
+        pixel_hash = observation.evidence.get('square_pixels', {}).get(str(index))
+        if not pixel_hash and image is not None:
+            pixel_hash = self.square_pixels(image, observation.geometry, index)
+        if pixel_hash:
+            if len(self._manual_square_cache) > 200:
+                self._manual_square_cache.clear()
+            self._manual_square_cache[pixel_hash] = label
+        updated = apply_manual_square_to_observation(observation, square, label, pixel_hash=pixel_hash)
+        return updated, pixel_hash
 
     def merge_visual(self,image,current,visual):
         """Accept late glyphs only on the exact native pixels they described."""
@@ -454,6 +474,13 @@ class LocalRecognizer:
             for file in range(9):
                 i=rank*9+file;x,y=g.point(f'{chr(97+file)}{rank}')
                 key=str(i);fingerprints[key]=self.square_pixels(image,g,i)
+                manual_label = self._manual_square_cache.get(fingerprints[key])
+                if manual_label is not None:
+                    labels[i] = manual_label
+                    confidence[i] = 1.0
+                    evidence.setdefault('manual_overrides', {})[key] = manual_square_evidence(
+                        index_square(i), manual_label, fingerprints[key])
+                    continue
                 if i in kings:
                     labels[i]=kings[i];confidence[i]=orientation.confidence;continue
                 if (previous_ok and previous.board[i]!='?' and previous.confidence[i]>=BOARD_CONFIDENCE_THRESHOLD

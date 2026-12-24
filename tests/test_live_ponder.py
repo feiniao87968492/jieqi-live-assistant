@@ -246,7 +246,6 @@ class WorkflowTests(unittest.TestCase):
         app._session_viewer = 'w'
         app._stable_count = 2
         app._assist_notice = ''
-        app.move_var = Var()
         app.project_root = Path('.')
         app.recorder = Mock()
         app._hint_timing = lambda *_: {}

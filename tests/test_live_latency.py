@@ -167,7 +167,6 @@ class WorkflowLatencyTests(unittest.TestCase):
         from live_evaluation.controller import LiveController
         app=self.app();p=ObservedPosition.initial('b')
         app.controller=LiveController(p,'default','manual',app.recorder);app.initial_verified=True
-        app.bank=Mock();app.move_var=assistance_tests.Var();app.reveal_var=assistance_tests.Var();app.captured_var=assistance_tests.Var()
         after=p.apply('a3a4','N');app.recognizer.observe.return_value=observed(after)
         with patch('live_evaluation.assistant_flow.windows.get_window',return_value=app.info), \
              patch('live_evaluation.assistant_flow.windows.capture_window',side_effect=[app.image,app.image]) as capture:

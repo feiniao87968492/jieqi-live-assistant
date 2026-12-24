@@ -255,7 +255,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_regular_capture_does_not_wait_for_a_player_only_vlm_request(self):
         app=self.app();app._request_hint=Mock();app._begin_snapshot=Mock()
-        app._set_window_fields=Mock();app._render=Mock();app._observation=None
+        app._render=Mock();app._observation=None
         app._observation_time=0;app._recognition_failure_frames=0
         board=ObservedPosition.initial().apply('g3g4','R').apply('a6a5','p')
         observation=observed(board)
@@ -281,14 +281,14 @@ class WorkflowTests(unittest.TestCase):
         app.controller=None;app.initial_verified=False;app.monitoring=True;app.loop_var=Var(True)
         app._snapshot=None;app._analysis_results={};app._analysis_legal={};app._analysis_side=None
         app._session_mode='manual';app._session_candidate_id='default';app._session_viewer='unknown'
-        app.viewer_var=Var('auto');app.red_bottom=Var(True);app.status_var=Var();app.screen_var=Var();app.geometry_var=Var()
+        app.viewer_var=Var('auto');app.status_var=Var();app.screen_var=Var()
         app.footer=Var();app._assist_notice='';app._last_labels=None;app._stable_count=0
         app._observation_signature=None;app._legal_cache=None;app._ack_deadline=None
         app.recorder=SimpleNamespace(finished=False,append=Mock(),save_frame=Mock(return_value={'path':'evidence.png'}))
         app.adapter=SimpleNamespace(legal_moves=lambda _p:['g3g4','a3a4','a6a5'])
         app.recognizer=SimpleNamespace(observe=Mock())
         app._sync=lambda:None;app._render=lambda:None;app._set_session_controls=lambda _:None
-        app._set_window_fields=lambda:None;app._persist_recognition=lambda _:None
+        app._persist_recognition=lambda _:None
         app._save_evidence=lambda *_,**__:None
         app._request_hint=Mock();app._execute=Mock();app.capture=Mock()
         return app
@@ -558,8 +558,7 @@ class WorkflowTests(unittest.TestCase):
         app=self.app();position=ObservedPosition.initial()
         app._snapshot=PendingAnalysis.start(position.board)
         app.phase_var=Var();app.hint_var=Var();app.hint_button=Mock()
-        app.history_text=Mock();app._history_display=None
-        for notice in ('正在复核 1 格字形：g9；高级工具可确认公开揭子',
+        for notice in ('有 1 格未识别（g9），请点击左侧棋盘高亮 "?" 格子手动选择棋子',
                        '当前棋盘需复核：可见棋子超过标准库存'):
             with self.subTest(notice=notice):
                 board=list(position.board);board[87]='?'
@@ -575,7 +574,6 @@ class WorkflowTests(unittest.TestCase):
         from live_evaluation.snapshot import PendingAnalysis
         app=self.app();window=tk.Tk();window.withdraw();self.addCleanup(window.destroy)
         app.root=window;app.tk=tk;app.ttk=ttk;app.specs=[SimpleNamespace(label='default')];app.data_root=Path('sessions')
-        app._history_display=None
         app._build()
         app._snapshot=PendingAnalysis.start(ObservedPosition.initial().board)
         app._analysis_results={'w':{'status':'无合法着法'},'b':{'status':'正在分析'}}
@@ -747,8 +745,8 @@ class WorkflowTests(unittest.TestCase):
         calls[0]()
         app.recognizer.reset_cache.assert_called_once();app.capture.assert_called_once()
 
-    def test_refresh_cannot_interrupt_a_move_or_history_update(self):
-        for job in ('execute','confirm','correct','assist_sync','initial_check','finish','start','restore','platform_start'):
+    def test_refresh_cannot_interrupt_a_move_or_session_update(self):
+        for job in ('execute','confirm','assist_sync','snapshot_sync','analysis_transition','finish','start'):
             with self.subTest(job=job):
                 app=self.app();app.recognizer.reset_cache=Mock();app._jobs.add(job)
                 app._refresh_recognition()

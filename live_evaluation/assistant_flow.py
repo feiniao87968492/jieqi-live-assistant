@@ -18,11 +18,12 @@ def window_bounds(info):
 
 class AssistanceWorkflow:
     def _refresh_recognition(self):
+        self._close_piece_menu()
         if self._closing:return
         if self.info is None:
             self.status_var.set('请先选择需要识别的窗口。');return
-        if self._jobs.intersection({'execute','confirm','correct','assist_sync','snapshot_sync','analysis_transition','initial_check','finish','start','restore','platform_start'}):
-            self.status_var.set('请等待落子、历史更新或开局同步完成后再刷新识别。');return
+        if self._jobs.intersection({'execute','confirm','assist_sync','snapshot_sync','analysis_transition','finish','start'}):
+            self.status_var.set('请等待落子或棋盘同步完成后再刷新识别。');return
         if getattr(self,'_recognition_refresh_pending',False):return
         self._cancel_precompute('recognition_refresh')
         self._recognition_refresh_pending=True
@@ -41,8 +42,8 @@ class AssistanceWorkflow:
         if self._closing:return
         # Let in-flight readers finish before clearing their caches; their old
         # results were invalidated above. Repeated clicks share this one queue.
-        if self._jobs.intersection({'capture','recognize','hint','legal','execute','confirm','correct',
-                                   'assist_sync','snapshot_sync','analysis','analysis_transition','initial_check','finish','start','restore','platform_start'}):
+        if self._jobs.intersection({'capture','recognize','hint','legal','execute','confirm',
+                                   'assist_sync','snapshot_sync','analysis','analysis_transition','finish','start'}):
             self.root.after(100,self._complete_recognition_refresh);return
         self.recognizer.reset_cache();self._recognition_refresh_pending=False
         self._refresh_observation_pending=True
@@ -65,7 +66,7 @@ class AssistanceWorkflow:
     def _capture_assistance(self):
         if self.info is None or self._closing:return
         if getattr(self,'_recognition_refresh_pending',False):return
-        if self._jobs.intersection({'capture','recognize','assist_sync','snapshot_sync','analysis_transition','execute','confirm','initial_check','finish'}):return
+        if self._jobs.intersection({'capture','recognize','assist_sync','snapshot_sync','analysis_transition','execute','confirm','finish'}):return
         expected=self.info
         self._capture_sequence=getattr(self,'_capture_sequence',0)+1
         capture_id=self._capture_sequence
@@ -90,6 +91,7 @@ class AssistanceWorkflow:
         current,frame,reason=value[:3]
         capture=value[3] if len(value)>3 else {}
         if frame is None:
+            self._close_piece_menu()
             self._image_live=False;self._image_time=None;self._pending_visual=None
             self._vision_epoch=getattr(self,'_vision_epoch',0)+1
             self._refresh_observation_pending=False
@@ -103,17 +105,22 @@ class AssistanceWorkflow:
             self._cancel_precompute('window_changed',clear=False)
             self._screen_generation+=1;self._action_generation+=1;self._cancel.set()
             self._cancel=threading.Event();self.info=current
-            if resized:self.geometry=None
-            self._set_window_fields()
+            if resized:
+                self._close_piece_menu()
+                self.geometry=self._observation=None
             self._last_labels=None;self._stable_count=0
             self._verified_pair=None;self._frame_candidate=None
             self._pending_position_at=None
         expected=self.info;geometry=self.geometry
-        self.image=frame;self._image_live=True;self._image_time=capture.get('at',time.monotonic())
-        self._image_capture_id=capture.get('id')
         previous=getattr(self,'_observation',None)
+        defer_preview=bool(self._unread_squares())
+        def display_frame():
+            self.image=frame;self._image_live=True;self._image_time=capture.get('at',time.monotonic())
+            self._image_capture_id=capture.get('id')
         self.screen_var.set('已截取当前窗口，正在定位棋盘并读取可见棋子…')
-        self._render()
+        if not defer_preview:
+            display_frame()
+            self._render()
         def work():
             started=time.monotonic()
             # Fast marker detection still runs. Optional player-only VLM must
@@ -129,9 +136,11 @@ class AssistanceWorkflow:
             return observation,valid
         def done(value):
             observation,valid=value
+            if defer_preview and self._observation is not previous:return
             if not valid:
                 self._assist_notice='窗口已变化，正在重新定位';self.status_var.set(self._assist_notice)
                 self._last_labels=None;self._stable_count=0;return
+            if defer_preview:display_frame()
             self._assistance_observed(observation)
             pending=getattr(self,'_pending_visual',None)
             self._pending_visual=None
@@ -165,7 +174,7 @@ class AssistanceWorkflow:
                 or not getattr(self,'_image_live',False)
                 or getattr(self,'_recognition_refresh_pending',False)):return
         if self._jobs.intersection({'capture','recognize','execute','confirm','assist_sync','snapshot_sync',
-                                    'analysis_transition','initial_check'}):
+                                    'analysis_transition'}):
             self._pending_visual=(visual,context);return
         try:
             if window_bounds(windows.get_window(info.hwnd))!=bounds:return
@@ -206,16 +215,35 @@ class AssistanceWorkflow:
 
     def _assistance_observed(self,observation):
         self._verified_pair=None
+        manual = getattr(self, '_manual_observation', None) is observation
+        refreshing = getattr(self, '_refresh_observation_pending', False)
+        unread=observation.unread_squares;unknown=len(unread)
+        menu_square=getattr(self,'_piece_menu_square',None)
+        if (observation.complete or observation.scene!='board' or observation.geometry is None
+                or (menu_square is not None and menu_square not in unread)):
+            self._close_piece_menu()
         if getattr(self,'_timing_generation',None)!=self._generation:
             self._timing_generation=self._generation;self._pending_position_at=None;self._timing_board=None
         self._observation=observation
         self._observation_time=time.monotonic()
-        if getattr(self,'_refresh_observation_pending',False):
+        if manual:
+            self._frame_candidate=None
+            self._last_labels=None;self._stable_count=0
+            self.status_var.set(self._assist_notice)
+        elif refreshing:
             self._refresh_observation_pending=False
             if observation.complete:self._assist_notice='刷新完成：棋盘 90 格已读全'
-            elif observation.scene=='board':
-                self._assist_notice=f'刷新完成：还有 {len(observation.unread_squares)} 格待确认'
+            elif observation.scene=='board' and unread:
+                self._assist_notice=f'刷新完成：还有 {unknown} 格未识别，请点击左侧棋盘高亮 "?" 格子手动选择棋子'
             else:self._assist_notice='刷新完成：'+(observation.reason or '当前未识别到棋盘')
+            self.status_var.set(self._assist_notice)
+        elif not observation.complete:
+            if observation.scene in {'ready','matching'}:
+                self._assist_notice='等待平台进入棋局；进入后自动同步'
+            elif observation.scene=='board' and unread and (unknown<90 or observation.geometry is not None):
+                squares='、'.join(unread[:8])+('…' if unknown>8 else '')
+                self._assist_notice=f'有 {unknown} 格未识别（{squares}），请点击左侧棋盘高亮 "?" 格子手动选择棋子'
+            else:self._assist_notice=observation.reason or '等待棋盘清晰显示；移开遮挡后会自动继续'
             self.status_var.set(self._assist_notice)
         self.labels=observation.board if observation.scene=='board' else None
         self.confidence=observation.confidence if observation.scene=='board' else None
@@ -225,13 +253,16 @@ class AssistanceWorkflow:
             if changed:
                 self.geometry=g;self._screen_generation+=1
                 self._cancel.set();self._cancel=threading.Event();self._action_generation+=1
-            self.red_bottom.set(g.red_bottom)
-            self.geometry_var.set('棋盘已自动定位；窗口变化时重新检测。')
-        unread=observation.unread_squares;unknown=len(unread)
         elapsed=observation.evidence.get('total_elapsed_ms',observation.evidence.get('elapsed_ms',0))
         self.screen_var.set(f'场景 {observation.scene}　未知格 {unknown}/90　{elapsed:.0f} ms　{observation.backend}')
         self._persist_recognition(observation)
         if not self._session_is_active() or not self.monitoring:
+            if manual and observation.complete:
+                self.root.after(120,self.capture)
+            elif observation.complete and not refreshing:
+                self._assist_notice=('棋盘 90 格已读全，点击“继续辅助”恢复监测。' if self._session_is_active() else
+                                     '棋盘 90 格已读全，点击“开始辅助”接入当前棋局。')
+                self.status_var.set(self._assist_notice)
             self._sync();return
         if self.controller and self.initial_verified and self.controller.phase in {'paused','finished'}:
             self._sync();return
@@ -258,13 +289,7 @@ class AssistanceWorkflow:
             if candidate and (candidate['context']!=self._frame_context(observation) or any(
                     b!='?' and a!=b for a,b in zip(candidate['observation'].board,observation.board))):
                 self._frame_candidate=None
-            if observation.scene in {'ready','matching'}:
-                self._assist_notice='等待平台进入棋局；进入后自动同步'
-            elif unknown<90 and observation.scene=='board':
-                squares='、'.join(unread[:8])+('…' if unknown>8 else '')
-                self._assist_notice=f'正在复核 {unknown} 格字形：{squares}；高级工具可确认公开揭子'
-            else:self._assist_notice=observation.reason or '等待棋盘清晰显示；移开遮挡后会自动继续'
-            self.status_var.set(self._assist_notice);self._sync();return
+            self._sync();return
         if self.controller is None:
             selected=self.viewer_var.get()
             automatic=observation.viewer in {'w','b'} and observation.viewer_confidence>=.90
@@ -279,7 +304,7 @@ class AssistanceWorkflow:
                                     'description':payload.get('viewer_evidence','')})
                 self._apply_viewer_detection(ViewerDetection(observation.viewer,observation.viewer_confidence,
                     observation.viewer_source,details),self.image)
-            else:
+            elif not manual:
                 self._assist_notice='棋盘已读全；阵营未知时先给出双边建议，也可选择我方红黑'
         viewer=self.controller.position.viewer if self.controller else getattr(self,'_session_viewer','unknown')
         if viewer in {'w','b'} and observation.viewer is not None and observation.viewer_confidence>=.90 and observation.viewer!=viewer:
@@ -300,8 +325,8 @@ class AssistanceWorkflow:
             self._frame_candidate={'observation':observation,'context':context,'id':capture['id'],'at':capture['at']}
         if self._stable_count<2:
             self._record_analysis_gate('stability','waiting',observation,'need_two_matching_frames')
-            self._assist_notice='正在核对连续画面，等待棋盘稳定'
-            if capture.get('id'):self.root.after(120,self.capture)
+            if not manual:self._assist_notice='正在核对连续画面，等待棋盘稳定'
+            if manual or capture.get('id'):self.root.after(120,self.capture)
             self.status_var.set(self._assist_notice);self._sync();return
         if getattr(self,'_snapshot',None) is not None:
             self._track_analysis(observation)
@@ -390,26 +415,26 @@ class AssistanceWorkflow:
     def _sync_assistance(self):
         if not hasattr(self,'recognizer'):return False
         active=self._session_is_active();controller=self.controller
+        obs=getattr(self,'_observation',None)
+        unread=bool(obs and obs.scene=='board' and not obs.complete and obs.unread_squares)
+        manual=obs is not None and obs is getattr(self,'_manual_observation',None)
         if not active:
             self.phase_var.set('已结束' if self.recorder else '未开始')
-            self.hint_var.set('选择窗口 → 开始辅助');self.hint_button.configure(state='disabled')
+            self.hint_var.set(self._assist_notice if unread or manual else '选择窗口 → 开始辅助')
+            self.hint_button.configure(state='disabled')
         elif not self.monitoring:
-            self.phase_var.set('已暂停');self.hint_var.set('点击“继续辅助”后重新读取当前画面')
+            self.phase_var.set('已暂停')
+            self.hint_var.set(self._assist_notice if unread or manual else '点击“继续辅助”后重新读取当前画面')
             self.hint_button.configure(state='disabled')
         elif getattr(self,'_snapshot',None) is not None:
             state=self._snapshot;color={'w':'红方','b':'黑方'}
             viewer=color.get(getattr(self,'_session_viewer','unknown'),'待选择')
             turn=color.get(state.turn,'未知')
             self.phase_var.set(f'当前局面分析　我方{viewer}　轮到{turn}')
-            obs=getattr(self,'_observation',None)
-            clear=bool(obs and obs.complete and obs.board==state.position.board)
+            clear=bool(obs and not manual and obs.complete and obs.board==state.position.board)
             self.hint_var.set(self._analysis_hint_text() if clear else
                               self._assist_notice or '等待当前棋盘清晰、稳定后更新建议')
             self.hint_button.configure(state='normal' if clear else 'disabled')
-            if 'correct' not in self._jobs:
-                history=' '.join(state.position.history)
-                if self._history_display!=history:
-                    self.history_text.delete('1.0','end');self.history_text.insert('1.0',history);self._history_display=history
         elif not controller or not self.initial_verified:
             self.phase_var.set('自动识别 / 等待确认')
             self.hint_var.set(self._assist_notice or '正在读取棋盘和我方阵营')
@@ -419,17 +444,12 @@ class AssistanceWorkflow:
             phases={'waiting_our_turn':'轮到我方','waiting_opponent':'等待对手走棋','suggestion_ready':'建议已就绪',
                     'awaiting_confirmation':'等待实际落子确认','paused':'已暂停','finished':'已结束'}
             self.phase_var.set(f'{phases.get(controller.phase,controller.phase)}　我方{color[p.viewer]}　已记录{len(p.history)}着')
-            obs=getattr(self,'_observation',None)
-            clear=bool(obs and obs.complete and obs.board==p.board)
+            clear=bool(obs and not manual and obs.complete and obs.board==p.board)
             if self._assist_notice:self.hint_var.set(self._assist_notice)
             elif controller.suggestion:
                 s=controller.suggestion;self.hint_var.set(f'{s.move[:2]} → {s.move[2:]}\n{s.elapsed_ms:.0f} ms')
             else:self.hint_var.set('正在准备建议' if p.viewer==p.side_to_move else '等待对手实际走法；落子后自动记录')
             self.hint_button.configure(state='normal' if clear and controller.phase=='waiting_our_turn' and not controller.requires_reconciliation else 'disabled')
-            if 'correct' not in self._jobs:
-                history=' '.join(p.history)
-                if self._history_display!=history:
-                    self.history_text.delete('1.0','end');self.history_text.insert('1.0',history);self._history_display=history
         for button in getattr(self,'side_buttons',[]):
             button.configure(state='normal' if active and getattr(self,'_session_viewer','unknown')=='unknown' else 'disabled')
         for button in getattr(self,'turn_buttons',[]):

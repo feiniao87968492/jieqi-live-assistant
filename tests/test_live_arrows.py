@@ -31,7 +31,6 @@ class BoardArrowTests(unittest.TestCase):
         app.canvas.winfo_height = lambda: 760
         app.image = Image.new('RGB', (800, 1000), '#d5af7b')
         app.geometry = BoardGeometry(40, 50, 760, 860)
-        app._selected_square = None
         app.controller = None; app.monitoring = True
         app.recognizer = object(); app._image_live = True
         app._image_time = 1; app._observation_time = 2
