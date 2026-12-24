@@ -1,0 +1,7 @@
+{
+  "schema": "jieqi-local-vision-v1",
+  "ocr_url": "http://127.0.0.1:8766",
+  "vlm_url": "http://127.0.0.1:8765",
+  "model": "Qwen3-VL-2B-Instruct",
+  "timeout_s": 10
+}

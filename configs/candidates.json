@@ -1,0 +1,35 @@
+{
+  "schema": "jieqi-live-candidates-v1",
+  "candidates": [
+    {
+      "id": "default-live-3s",
+      "label": "默认 AB-JChess B0（3 秒）",
+      "engine": "runtime/AB-JChess-v11-bmi2.exe",
+      "nnue": "models/abjchess-20261010.nnue",
+      "oracle": "runtime/rules_oracle.exe",
+      "engine_sha256": "e93ad8fd8e11e1750eff8ac34474a12c19bdef15438c30f236edea32bada19f9",
+      "nnue_sha256": "05c13ac64f5b8ede77cfdc408d399d1f235564ba0999e2c768bebaeedb1db761",
+      "options": {
+        "Threads": "1",
+        "Hash": "64",
+        "ChasingRule": "skyrule_Jieqi"
+      },
+      "budget_ms": 3000
+    },
+    {
+      "id": "default",
+      "label": "AB-JChess B0（1 秒，兼容旧会话）",
+      "engine": "runtime/AB-JChess-v11-bmi2.exe",
+      "nnue": "models/abjchess-20261010.nnue",
+      "oracle": "runtime/rules_oracle.exe",
+      "engine_sha256": "e93ad8fd8e11e1750eff8ac34474a12c19bdef15438c30f236edea32bada19f9",
+      "nnue_sha256": "05c13ac64f5b8ede77cfdc408d399d1f235564ba0999e2c768bebaeedb1db761",
+      "options": {
+        "Threads": "1",
+        "Hash": "64",
+        "ChasingRule": "skyrule_Jieqi"
+      },
+      "budget_ms": 1000
+    }
+  ]
+}
